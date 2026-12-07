@@ -1,5 +1,7 @@
 import json
+import io
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -102,9 +104,16 @@ class PlanTests(unittest.TestCase):
             worker.lookup(athena, config)
         args = athena.start_query_execution.call_args.kwargs
         self.assertEqual(args["QueryString"].count("?"), 5)
+        self.assertIn("WHERE manifest_complete AND scan_status = 'scanned'", args["QueryString"])
         expected_packages = ["'npm:is-odd@3.0.1'", "'npm:@types/node@24.0.0'"]
         self.assertEqual(args["ExecutionParameters"], ["'org/repo'", *expected_packages, *expected_packages])
         self.assertFalse(args["ResultReuseConfiguration"]["ResultReuseByAgeConfiguration"]["Enabled"])
+
+    def test_malformed_invocation_exits_with_startup_error(self):
+        with patch("sys.argv", ["cache_invalidation", "--apply"]), redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                worker.parse_config()
+        self.assertEqual(error.exception.code, 1)
 
 
 class S3PurgeTests(unittest.TestCase):

@@ -39,7 +39,8 @@ def cache_tar(entries, lock_version="3.0.1"):
 
 class ArchiveTests(unittest.TestCase):
     def scan(self, data):
-        return inventory.scan_npm_tarballs(io.BufferedReader(io.BytesIO(data)))
+        result = inventory.scan_npm_tarballs(io.BufferedReader(io.BytesIO(data)))
+        return result.scan_status, result.packages
 
     def test_reads_real_contents_in_both_cache_compressions(self):
         target = cache_tar([package_tarball("@scope/example", "1.2.3-beta.1"), package_tarball("is-odd", "3.0.1")])
@@ -88,6 +89,19 @@ class ArchiveTests(unittest.TestCase):
         })
         self.assertEqual(self.scan(zstd.compress(cache)), ("scanned", ["npm:is-odd@3.0.1"]))
 
+    def test_mixed_archive_is_incomplete_in_either_member_order(self):
+        members = [
+            (".npm/_cacache/content-v2/sha512/ab/cd/ef", package_tarball("is-odd", "3.0.0")),
+            ("node_modules/is-odd/package.json", b'{"name":"is-odd","version":"3.0.1"}'),
+        ]
+        for entries in (members, members[::-1]):
+            with self.subTest(entries=tuple(name for name, _ in entries)):
+                cache = gzip.compress(tar_bytes(dict(entries)))
+                result = inventory.scan_npm_tarballs(io.BufferedReader(io.BytesIO(cache)))
+                self.assertEqual(result.scan_status, "scanned")
+                self.assertEqual(result.packages, ["npm:is-odd@3.0.0"])
+                self.assertFalse(result.manifest_complete)
+
 
 class InventoryTests(unittest.TestCase):
     def setUp(self):
@@ -129,10 +143,12 @@ class InventoryTests(unittest.TestCase):
         (line,) = gzip.decompress(output.getvalue()).splitlines()
         row = json.loads(line)
         self.assertEqual(summary["scan_status"], {"scanned": 1})
+        self.assertEqual(summary["complete_manifests"], 1)
         self.assertEqual(row["s3_bucket"], self.config.bucket)
         self.assertEqual(row["s3_object_key"], self.key)
         self.assertEqual(row["s3_version_id"], "123")
         self.assertEqual(row["packages"], ["npm:is-odd@3.0.1"])
+        self.assertTrue(row["manifest_complete"])
 
     def test_records_races_and_denied_reads_as_unknown(self):
         for error, expected in (("PreconditionFailed", "changed"), ("AccessDenied", "unavailable")):

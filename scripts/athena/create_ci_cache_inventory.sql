@@ -14,7 +14,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS ci_cache_inventory (
     github_cache_id bigint,
     github_cache_key string,
     github_cache_version string,
-    cache_ref string
+    cache_ref string,
+    manifest_complete boolean
 )
 ROW FORMAT SERDE 'org.apache.hive.hcatalog.data.JsonSerDe'
 STORED AS TEXTFILE

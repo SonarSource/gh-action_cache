@@ -77,12 +77,12 @@ aws athena get-query-results --query-execution-id "$query_id"
 ```
 
 Matches can come from a partial scan if the scanner verified the listed tarball before encountering unsupported or unreadable contents.
-To see the unknowns, query the same snapshot:
+To see S3 archives with incomplete tarball scans, query the same snapshot.
 
 ```sql
 SELECT s3_bucket, s3_object_key, scan_status, scan_error, observed_at
 FROM s3_cache_inventory
-WHERE scan_status <> 'scanned';
+WHERE backend = 's3' AND scan_status <> 'scanned';
 ```
 
 `scanned` covers npm cacache tarballs within the archive. Other layouts, including installed dependencies, other package managers,
@@ -99,7 +99,15 @@ The inventory only lists current objects. Historical versions require a separate
 
 Register [ci_cache_inventory](../scripts/athena/create_ci_cache_inventory.sql) over the shared manifest location. It reads the same
 S3 snapshots and accepts GitHub manifests with `github_cache_id`, `github_cache_key`, `github_cache_version` and `cache_ref`.
-Both backends use `packages` for exact coordinates and `scan_status = 'scanned'` for a complete scan of the supported npm layout.
+Both backends use `packages` for exact coordinates. Negative evidence requires `manifest_complete = true` and
+`scan_status = 'scanned'`. The S3 scanner sets this flag only when the archive contains supported cache contents and known metadata.
+Mixed archives and older snapshots without the flag can establish a positive match and otherwise remain unknown.
+
+```sql
+SELECT s3_bucket, s3_object_key, scan_status, scan_error, observed_at
+FROM ci_cache_inventory
+WHERE backend = 's3' AND (scan_status IS DISTINCT FROM 'scanned' OR manifest_complete IS DISTINCT FROM true);
+```
 
 From the repository root, preview a purge for one repository and one or more exact npm package versions. List each reachable
 branch or cache family in the approved scope, including fallback and GitHub import sources. Run with the existing Python environment.

@@ -10,6 +10,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from compression import zstd
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BufferedReader
 from pathlib import PurePosixPath
@@ -114,22 +115,48 @@ def package_coordinate(blob):
     return coordinate
 
 
+@dataclass
+class ArchiveScan:
+    scan_status: str
+    packages: list[str]
+    manifest_complete: bool = False
+
+
+def is_outside_metadata(parts):
+    name = parts[-1]
+    return (
+        name in {"package-lock.json", "npm-shrinkwrap.json"}
+        or parts[-2:] == (".npm", "_update-notifier-last-checked")
+        or (len(parts) >= 3 and parts[-3:-1] == (".npm", "_logs") and name.endswith(".log"))
+    )
+
+
 def inspect_cache_member(archive, entry):
     parts = PurePosixPath(entry.name).parts
     if "_npx" in parts:
         return "partial", None
+    if not parts:
+        return "metadata", None
+    if entry.isfile() and parts[-1].startswith("._"):
+        with archive.extractfile(entry) as metadata:
+            signature = metadata.read(len(APPLEDOUBLE_MAGIC))
+        return ("metadata" if signature == APPLEDOUBLE_MAGIC else "unsupported"), None
     if "_cacache" not in parts:
+        if entry.isdir() or (entry.isfile() and is_outside_metadata(parts)):
+            return "metadata", None
         return "unsupported", None
     relative = parts[parts.index("_cacache") + 1 :]
-    if entry.isdir() or (relative and relative[0] != "content-v2"):
+    return inspect_cacache_member(archive, entry, relative)
+
+
+def inspect_cacache_member(archive, entry, relative):
+    if entry.isdir() or (relative and relative[0] == "index-v5" and entry.isfile()):
         return "scanned", None
-    if not entry.isfile() or not relative:
+    if not (entry.isfile() and relative and relative[0] == "content-v2"):
         return "partial", None
 
     with archive.extractfile(entry) as blob:
         signature = blob.peek(64)[:64]
-        if parts[-1].startswith("._") and signature.startswith(APPLEDOUBLE_MAGIC):
-            return "scanned", None
         if not CONTENT_PATH.fullmatch("/".join(relative[1:])):
             return "partial", None
         if signature.startswith(GZIP_MAGIC):
@@ -142,6 +169,7 @@ def inspect_cache_member(archive, entry):
 def scan_cache_stream(stream):
     packages = set()
     status = "unsupported"
+    unsupported_contents = False
     reader = LimitedReader(stream, MAX_CACHE_TAR_BYTES)
     try:
         with open_cache_tar(reader) as archive:
@@ -151,7 +179,9 @@ def scan_cache_stream(stream):
                 except ARCHIVE_ERRORS:
                     status = "partial"
                     continue
-                if finding == "partial" or status == "unsupported":
+                if finding == "unsupported":
+                    unsupported_contents = True
+                elif finding == "partial" or (finding == "scanned" and status == "unsupported"):
                     status = finding
                 if coordinate:
                     packages.add(coordinate)
@@ -160,7 +190,7 @@ def scan_cache_stream(stream):
         reader.drain()
     except ARCHIVE_ERRORS:
         status = "partial"
-    return status, sorted(packages)
+    return ArchiveScan(status, sorted(packages), status == "scanned" and not unsupported_contents)
 
 
 def scan_npm_tarballs(compressed):
@@ -170,7 +200,7 @@ def scan_npm_tarballs(compressed):
     elif signature == ZSTD_MAGIC:
         stream = zstd.ZstdFile(compressed, options={zstd.DecompressionParameter.window_log_max: 30})
     else:
-        return "unsupported", []
+        return ArchiveScan("unsupported", [])
     with stream:
         return scan_cache_stream(stream)
 
@@ -198,6 +228,7 @@ def inspect_object(s3, config, item, observed_at):
         "size_bytes": item["Size"],
         "observed_at": observed_at,
         "packages": [],
+        "manifest_complete": False,
     }
     if item["Size"] > config.max_object_mib * MIB:
         return dict(row, scan_status="too_large")
@@ -213,20 +244,21 @@ def inspect_object(s3, config, item, observed_at):
                 or response["ContentLength"] != item["Size"]
             ):
                 return dict(row, scan_status="changed")
-            status, packages = scan_npm_tarballs(BufferedReader(body))
+            scan = scan_npm_tarballs(BufferedReader(body))
     except ClientError as error:
         code = error.response["Error"]["Code"]
         status = "changed" if code in {"PreconditionFailed", "NoSuchKey", "404", "412"} else "unavailable"
         return dict(row, scan_status=status, scan_error=code)
     except BotoCoreError as error:
         return dict(row, scan_status="unavailable", scan_error=type(error).__name__)
-    return dict(row, scan_status=status, packages=packages, s3_version_id=response.get("VersionId"))
+    return {**row, **vars(scan), "s3_version_id": response.get("VersionId")}
 
 
 def write_inventory(s3, config, output):
     observed_at = datetime.now(UTC).isoformat()
     items = list_objects(s3, config)
     statuses = Counter()
+    complete_manifests = 0
     with TemporaryFile() as staging:
         with (
             gzip.GzipFile(fileobj=staging, mode="wb") as snapshot,
@@ -236,9 +268,13 @@ def write_inventory(s3, config, output):
             for row in rows:
                 snapshot.write((json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8"))
                 statuses[row["scan_status"]] += 1
+                complete_manifests += int(row["manifest_complete"])
         staging.seek(0)
         copyfileobj(staging, output)
-    return {"observed_at": observed_at, "objects": len(items), "scan_status": dict(statuses)}
+    return {
+        "observed_at": observed_at, "objects": len(items), "scan_status": dict(statuses),
+        "complete_manifests": complete_manifests,
+    }
 
 
 def positive_int(value):

@@ -36,6 +36,12 @@ class GitHubError(Exception):
 BACKEND_ERRORS = (*AWS_ERRORS, GitHubError)
 
 
+class WorkerArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 @dataclass(frozen=True)
 class S3Scope:
     bucket: str
@@ -96,13 +102,14 @@ def athena_query(package_count):
                  size_bytes, github_cache_id, github_cache_key, github_cache_version, cache_ref"""
     return f"""
 WITH observed AS (
-    SELECT {columns}, packages, scan_status
+    SELECT {columns}, packages, scan_status, manifest_complete
     FROM ci_cache_inventory
     WHERE lower(repository) = ?
 )
 SELECT {columns}, true AS affected FROM observed WHERE {conditions}
 UNION ALL
-SELECT {columns}, false AS affected FROM observed WHERE scan_status = 'scanned' AND NOT ({conditions})
+SELECT {columns}, false AS affected FROM observed
+WHERE manifest_complete AND scan_status = 'scanned' AND NOT ({conditions})
 """
 
 
@@ -328,7 +335,7 @@ def validate_coordinates(packages):
 
 
 def parse_config():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = WorkerArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--package", required=True, action="append")
     parser.add_argument("--database", required=True)

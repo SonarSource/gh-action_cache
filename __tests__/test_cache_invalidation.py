@@ -28,7 +28,7 @@ class PlanTests(unittest.TestCase):
     def config(self, **settings):
         defaults = {
             "repository": REPOSITORY, "package": ["npm:is-odd@3.0.1"], "s3_scope": [S3_SCOPE],
-            "github_scope": [GITHUB_SCOPE], "include_unknown": False, "apply": False, "phase": "initial",
+            "github_scope": [GITHUB_SCOPE], "include_unknown": False, "apply": False, "phase": "initial", "writer_run_id": [],
         }
         return SimpleNamespace(**(defaults | settings))
 
@@ -84,6 +84,55 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(worker.list_github(REPOSITORY, 5, GITHUB_SCOPE), [GITHUB_TARGET])
             self.assertEqual(worker.purge_archive(None, REPOSITORY, GITHUB_TARGET, frozenset()), "deleted")
         cli.assert_called_with("delete", "--repo=github.com/Org/repo", "--", "1234")
+
+    def test_reconciliation_waits_for_running_or_unavailable_writers(self):
+        active = json.dumps({"databaseId": 20, "attempt": 1, "status": "in_progress"})
+        with (
+            patch.object(worker.subprocess, "run", side_effect=[SimpleNamespace(stdout=active), OSError()]) as cli,
+            patch.object(worker, "lookup") as lookup,
+            patch.object(worker, "live_inventory") as inventory,
+        ):
+            report = worker.reconcile(None, None, self.config(phase="reconcile", apply=True, writer_run_id=[20, 21]))
+        lookup.assert_not_called()
+        inventory.assert_not_called()
+        cli.assert_called_with(
+            ["gh", "run", "view", "--repo=github.com/Org/repo", "--json=databaseId,attempt,status", "--", "21"],
+            capture_output=True, check=True, timeout=30,
+        )
+        self.assertEqual(report["status"], "pending_writer_drain")
+        self.assertEqual(report["writer_runs"], [
+            {"id": 20, "attempt": 1, "status": "in_progress"},
+            {"id": 21, "status": "unavailable", "error": "OSError"},
+        ])
+
+    def test_reconciliation_requires_the_same_completed_writer_attempt_on_both_sides_of_the_pass(self):
+        completed = {"id": 20, "attempt": 1, "status": "completed"}
+        new_attempt = dict(completed, attempt=2)
+        for observed, expected in (
+            (completed, "pending_restore_verification"),
+            (new_attempt, "pending_writer_drain"),
+        ):
+            with (
+                self.subTest(observed=observed),
+                patch.object(worker, "observe_writers", side_effect=[[completed], [observed]]),
+                patch.object(worker, "lookup", return_value=("fresh-query", {}, 0)),
+                patch.object(worker, "live_inventory", return_value=([], [])),
+            ):
+                report = worker.reconcile(None, None, self.config(phase="reconcile", writer_run_id=[20]))
+                self.assertEqual(report["status"], expected)
+                self.assertEqual(report["athena_query_id"], "fresh-query")
+                self.assertEqual(report["writer_runs_after_pass"], [observed])
+
+    def test_reconciliation_without_writer_evidence_sweeps_but_leaves_writer_drain_pending(self):
+        with (
+            patch.object(worker, "lookup", return_value=("fresh-query", {}, 0)),
+            patch.object(worker, "live_inventory", return_value=([], [])),
+            patch.object(worker.subprocess, "run") as cli,
+        ):
+            report = worker.reconcile(None, None, self.config(phase="reconcile"))
+        cli.assert_not_called()
+        self.assertEqual(report["status"], "pending_writer_drain")
+        self.assertEqual(report["athena_query_id"], "fresh-query")
 
     def test_athena_failure_does_not_read_or_delete_live_candidates(self):
         with (

@@ -179,13 +179,16 @@ python -m scripts.cache_invalidation \
   Actions access. Preview needs read permissions. Apply requires S3 delete and GitHub Actions write permissions.
 - Add `--include-unknown` only for an approved broader purge of the explicit scopes. Archives with a complete, matching
   live identity and evidence that they omit the blocked package are preserved. A live archive missing that coverage is unknown.
-- Rerun with `--phase reconcile` after the eligible writers have drained or been fenced. Each pass runs a fresh Athena query
-  and reads the live inventories. A changed identity or failed delete is reported for retry. The JSON report includes the query ID,
-  candidate identities, outcome counts, elapsed time, and estimated refill bytes. Apply exits with status 2 when the pass is
-  incomplete and status 1 if it cannot start.
+- Fence new writes in the approved scope and record the eligible workflow runs, including ones pinned to older action versions.
+  Rerun with `--phase reconcile` and repeat `--writer-run-id` for each admitted run in the repository. Active or unreadable
+  runs return `pending_writer_drain` before the sweep. A run can finish with any conclusion. If an attempt changes during the
+  pass, run reconciliation again. A sweep without run IDs leaves writer drain pending.
+- Each sweep runs a fresh Athena query and reads the live inventories. The JSON report includes the query ID, candidate
+  identities, outcome counts, elapsed time, and estimated refill bytes. Apply exits with status 2 for an incomplete sweep or
+  pending writer drain during reconciliation, and status 1 if the worker cannot start.
 
-Both passes leave containment pending until eligible readers verify the affected restores and imports miss and unaffected
-controls still hit. Older S3 versions require their own cleanup if physical removal is required.
+The run checks cover the supplied IDs. Keep the writer fence in place while eligible readers verify that the affected restores
+and imports miss and unaffected controls still hit. Older S3 versions require their own cleanup if physical removal is required.
 
 [athena-execution-parameters]:
   https://docs.aws.amazon.com/athena/latest/ug/querying-with-prepared-statements-running-queries-with-execution-parameters-in-the-athena-console.html

@@ -295,8 +295,7 @@ def is_approved(identity, config):
     return any(s.ref == ref and key.startswith(s.key_prefix) for s in config.github_scope)
 
 
-def reconcile(athena, s3, config):
-    started = time.monotonic()
+def purge_pass(athena, s3, config):
     query_id, evidence, unidentifiable_matches = lookup(athena, config)
     archives, failures = live_inventory(s3, config)
     results = [result for archive in archives if (result := evaluate_archive(s3, archive, evidence, config))]
@@ -305,12 +304,8 @@ def reconcile(athena, s3, config):
     retry_needed = any(counts[status] for status in ("failed", "changed", "needs_review"))
     incomplete = bool(failures or unidentifiable_matches or outside_scope or retry_needed)
     return {
-        "repository": config.repository,
-        "packages": config.package,
-        "phase": config.phase,
         "athena_query_id": query_id,
-        "mode": "apply" if config.apply else "preview",
-        "status": "incomplete" if incomplete else "pending_restore_verification",
+        "status": "incomplete" if incomplete else "pending_writer_drain",
         "live_archives": len(archives),
         "unidentifiable_matches": unidentifiable_matches,
         "matches_outside_scope": outside_scope,
@@ -319,9 +314,56 @@ def reconcile(athena, s3, config):
         "refill_bytes_estimate": sum(
             result["size_bytes"] for result in results if result["status"] in {"deleted", "would_delete"}
         ),
-        "elapsed_seconds": round(time.monotonic() - started, 3),
         "targets": results,
     }
+
+
+def observe_writers(repository, run_ids):
+    validate_repository(repository)
+    observations = []
+    for run_id in run_ids:
+        try:
+            if type(run_id) is not int or run_id < 1:
+                raise ValueError("The workflow run ID must be a positive integer")
+            result = subprocess.run(
+                ["gh", "run", "view", f"--repo=github.com/{repository}", "--json=databaseId,attempt,status", "--", str(run_id)],
+                capture_output=True, check=True, timeout=30,
+            )
+            data = json.loads(result.stdout)
+            if not (data["databaseId"] == run_id and isinstance(data["attempt"], int) and data["attempt"] > 0
+                    and isinstance(data["status"], str) and data["status"]):
+                raise ValueError("Incomplete workflow run state")
+            observations.append({"id": run_id, "attempt": data["attempt"], "status": data["status"]})
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as error:
+            observations.append({"id": run_id, "status": "unavailable", "error": error_code(error)})
+    return observations
+
+
+def reconcile(athena, s3, config):
+    started = time.monotonic()
+    before = observe_writers(config.repository, config.writer_run_id)
+    report = {
+        "repository": config.repository,
+        "packages": config.package,
+        "phase": config.phase,
+        "mode": "apply" if config.apply else "preview",
+        "status": "pending_writer_drain",
+        "writer_runs": before,
+    }
+    if all(run["status"] == "completed" for run in before):
+        report.update(purge_pass(athena, s3, config))
+        if before:
+            after = observe_writers(config.repository, config.writer_run_id)
+            report["writer_runs_after_pass"] = after
+            if before == after and report["status"] != "incomplete":
+                report["status"] = "pending_restore_verification"
+    report["elapsed_seconds"] = round(time.monotonic() - started, 3)
+    return report
+
+
+def validate_repository(repository):
+    if not REPOSITORY.fullmatch(repository) or any(part in {".", ".."} for part in repository.split("/")):
+        raise ValueError("--repository must be OWNER/REPO")
 
 
 def validate_coordinates(packages):
@@ -350,13 +392,17 @@ def parse_config():
     parser.add_argument("--include-unknown", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--phase", choices=["initial", "reconcile"], default="initial")
+    parser.add_argument("--writer-run-id", type=positive_int, action="append", default=[],
+                        help="Admitted GitHub Actions workflow run to check before reconciliation; repeat for every run")
     config = parser.parse_args()
     try:
         validate_coordinates(config.package)
-        if not REPOSITORY.fullmatch(config.repository) or any(v in {".", ".."} for v in config.repository.split("/")):
-            raise ValueError("--repository must be OWNER/REPO")
+        validate_repository(config.repository)
         if not (config.s3_scope or config.github_scope):
             raise ValueError("Specify at least one approved backend scope")
+        if config.writer_run_id and config.phase != "reconcile":
+            raise ValueError("--writer-run-id requires --phase reconcile")
+        config.writer_run_id = list(dict.fromkeys(config.writer_run_id))
         prefix = f"cache/{config.repository}/"
         config.s3_scope = [S3Scope(*values) for values in config.s3_scope]
         config.github_scope = [GitHubScope(*values) for values in config.github_scope]
@@ -383,7 +429,10 @@ def main():
         print(f"Cache invalidation could not start: {error}", file=sys.stderr)
         return 1
     print(json.dumps(report, separators=(",", ":")))
-    return 2 if config.apply and report["status"] == "incomplete" else 0
+    retry = report["status"] == "incomplete" or (
+        config.phase == "reconcile" and report["status"] == "pending_writer_drain"
+    )
+    return 2 if config.apply and retry else 0
 
 
 if __name__ == "__main__":

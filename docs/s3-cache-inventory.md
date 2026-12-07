@@ -96,8 +96,9 @@ snapshots, use a separate Athena database or table and set its location to `s3:/
    In **Enter parameters**, enter the package name in single quotes, such as `'is-odd'` or `'@scope/name'`. Choose **Run** again.
    To search for a particular version, use [find_s3_cache_package.sql](../scripts/athena/find_s3_cache_package.sql) with a full
    coordinate such as `'npm:is-odd@3.0.1'`. [AWS guide to Athena execution parameters][athena-execution-parameters]
-3. In **Results**, copy `s3_bucket` and the entire `s3_object_key` from a matching row. Keep `s3_version_id`, `s3_etag` and
-   `s3_last_modified` with the key so you can identify the same object later.
+3. In **Results**, use `matched_packages` to see the versions in each archive when searching by name. Copy `s3_bucket` and
+   the entire `s3_object_key` from a matching row. Keep `s3_version_id`, `s3_etag` and `s3_last_modified` with the key so
+   you can identify the same object later.
 4. Open the [S3 console](https://console.aws.amazon.com/s3/) and select that bucket under **General purpose buckets**.
    On **Objects**, search by the full key and select the exact match. If the row includes a version ID, turn on **Show versions**
    and select that version. Otherwise, compare the object's ETag and last-modified time with the Athena result. Refresh the inventory
@@ -107,8 +108,8 @@ snapshots, use a separate Athena database or table and set its location to `s3:/
 
 ### Query from a script
 
-Submit [find_s3_cache_package_by_name.sql](../scripts/athena/find_s3_cache_package_by_name.sql) with the quoted package name to
-get object paths across its versions. For a particular version, use
+Submit [find_s3_cache_package_by_name.sql](../scripts/athena/find_s3_cache_package_by_name.sql) with the quoted package name.
+Each row includes the archive path and its matching package coordinates in `matched_packages`. For a particular version, use
 [find_s3_cache_package.sql](../scripts/athena/find_s3_cache_package.sql) with a parameter such as `"'npm:is-odd@3.0.1'"`.
 If the workgroup specifies its query result location, omit `--result-configuration`.
 

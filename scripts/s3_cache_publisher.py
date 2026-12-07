@@ -167,6 +167,16 @@ def up_to_date(row, identity, config):
     )
 
 
+def update_rows(s3, config, key, head, identity, rows):
+    if head is None:
+        return "removed" if rows.pop(key, None) else "unchanged"
+    if up_to_date(rows.get(key), identity, config):
+        return "unchanged"
+    row = scan_object(s3, config, key, head)
+    rows[key] = row
+    return row["scan_status"]
+
+
 def reconcile_object(s3, config, key):
     shard = hashlib.sha256(key.encode()).hexdigest()[:2] + ".json.gz"
     destination = config.catalog_args(config.catalog_prefix(key) + shard)
@@ -174,18 +184,10 @@ def reconcile_object(s3, config, key):
     etag, rows = read_shard(s3, destination)
     head = source_metadata(s3, source)
     identity = archive_identity(head)
-    if head is None:
-        if key not in rows:
-            return "unchanged"
-        del rows[key]
-        outcome = "removed"
-    else:
-        if up_to_date(rows.get(key), identity, config):
-            return "unchanged"
-        rows[key] = scan_object(s3, config, key, head)
-        outcome = rows[key]["scan_status"]
+    outcome = update_rows(s3, config, key, head, identity, rows)
     if archive_identity(source_metadata(s3, source)) != identity:
         raise PublicationRetry("The source changed during manifest publication")
+    # Even an unchanged observation fences concurrent publishers that saw an older source state.
     write_shard(s3, destination, etag, rows)
     return outcome
 

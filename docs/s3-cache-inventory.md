@@ -21,7 +21,7 @@ python scripts/s3_cache_inventory.py \
   --expected-bucket-owner "$CACHE_ACCOUNT_ID" \
   --prefix cache/SonarSource/sonar-dummy/ > sonar-dummy-dev.json.gz &&
   aws s3 cp sonar-dummy-dev.json.gz \
-    "s3://${CATALOG_BUCKET}/cache-inventory/sonar-dummy-dev.json.gz" \
+    "s3://${CATALOG_BUCKET}/cache-inventory-snapshots/sonar-dummy-dev.json.gz" \
     --profile cache-inventory-publisher
 ```
 
@@ -35,14 +35,15 @@ executing package code. It writes the JSON summary to stderr.
 
 ## Publish confirmed S3 saves automatically
 
-Run `scripts.s3_cache_publisher.handler` on Lambda Python 3.14. Package `scripts/s3_cache_publisher.py`,
-`scripts/s3_cache_inventory.py`, and the pinned dependencies in [requirements-cache-inventory.txt](../scripts/requirements-cache-inventory.txt).
-Keep the source files under `scripts/` at the root of the Lambda bundle.
+Run `scripts.s3_cache_publisher.handler` on Lambda Python 3.14. Package `scripts/s3_cache_publisher.py` and
+`scripts/s3_cache_inventory.py` under `scripts/` at the root of the Lambda bundle. Include the pinned dependencies.
+[Publisher dependencies](../scripts/requirements-cache-inventory.txt)
 
 Configure a Standard SQS queue in the source bucket's Region and a dead-letter queue. Scope the queue policy for
 `s3.amazonaws.com` to the source bucket ARN and account. Add S3 notifications for `s3:ObjectCreated:*`, `s3:ObjectRemoved:*`
 and `s3:LifecycleExpiration:*` under the approved cache prefix. Enable `ReportBatchItemFailures` on the Lambda event source
 mapping. Start with one notification per invocation and use a queue visibility timeout of at least six times the function timeout.
+Verify that a new object produces a queue message before relying on the notification configuration.
 [S3 notification setup](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ways-to-add-notification-config-to-bucket.html)
 [Lambda queue configuration](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)
 
@@ -55,11 +56,11 @@ Set the following environment variables on the publisher.
 | `CACHE_CATALOG_BUCKET`, `CACHE_CATALOG_OWNER` | Dedicated private catalog bucket and its AWS account ID |
 | `CACHE_MAX_OBJECT_MIB` | Maximum archive size to scan. Defaults to 512 MiB |
 
-Give the runtime identity read access to the source archives and the ability to distinguish a missing source key. Grant it
-read and conditional write access to `cache-inventory/published-s3/` in the catalog bucket, alongside SQS consume permissions
-and any required KMS permissions. Give Athena separate read access to the catalog. Each source notification reconciles the
-current object, including multipart saves and copies created by GitHub-to-S3 imports. Each write replaces one compressed shard
-using an S3 precondition. A failed scan or competing shard update is retried by the queue.
+Give the runtime identity read access to the source archives and read and conditional write access to
+`cache-inventory/published-s3/` in the catalog bucket. It needs `s3:ListBucket` on both buckets so S3 can report missing keys.
+Grant SQS consume permissions and any required KMS permissions. Give Athena separate read access to the catalog. Each notification
+reconciles the current object, including multipart saves and copies created by GitHub-to-S3 imports. Each write replaces one
+compressed shard using an S3 precondition. A failed scan or competing shard update is retried by the queue.
 
 The table's S3 location can point to the shared catalog root, `s3://CATALOG_BUCKET/cache-inventory/`, when publishing S3 and
 GitHub manifests together. Keep manual snapshots of the same S3 scope outside this location to avoid stale duplicate rows.
@@ -71,14 +72,15 @@ python -m scripts.s3_cache_publisher --profile cache-inventory-publisher \
 ```
 
 The backfill reconciles live and published keys, including expired entries. Use `--key` instead of `--prefix` to replay one
-specific object. Monitor the queue age, dead-letter count and publisher outcomes before widening coverage. Each new or changed
-archive uses a source read and a catalog shard write. Duplicate notifications for a current manifest skip the archive scan.
+specific object. Monitor the queue age, dead-letter count and publisher outcomes before widening coverage. Each notification
+uses a conditional catalog shard write. A current manifest lets the publisher skip reading the archive bytes.
 
 ## Query the catalog
 
 Create an Athena database or choose an existing one. Substitute the catalog bucket in
 [create_s3_cache_inventory.sql](../scripts/athena/create_s3_cache_inventory.sql) and execute the DDL once. Keep query output outside
-the inventory location.
+the inventory location. Run the DDL with its default `cache-inventory/` prefix for automated publication. To query manual
+snapshots, use a separate Athena database or table and set its location to `s3://CATALOG_BUCKET/cache-inventory-snapshots/`.
 
 ### Find and download an archive in the AWS Console
 

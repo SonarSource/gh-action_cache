@@ -96,7 +96,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(row["packages"], ["npm:is-odd@3.0.1"])
         self.assertTrue(row["manifest_complete"])
         self.assertEqual(self.publish(notification), [])
-        self.assertEqual((self.s3.archive_reads, self.s3.writes), (1, 1))
+        self.assertEqual((self.s3.archive_reads, self.s3.writes), (1, 2))
+        self.assertEqual(self.s3.rows(), [row])
 
     def test_late_events_read_the_current_object_and_remove_expired_rows(self):
         original = message(KEY)
@@ -156,6 +157,23 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.publish(message(KEY)), [])
         self.assertEqual({row["s3_object_key"] for row in self.s3.rows()}, {KEY, sibling})
         self.assertEqual(len(self.s3.catalog), 1)
+
+    def test_delete_fences_an_in_flight_first_publication(self):
+        self.s3.save(KEY, "3.0.1")
+        before = self.s3.put_object
+
+        def delete_before_publication(**args):
+            del self.s3.source[KEY]
+            with patch.object(self.s3, "put_object", side_effect=before):
+                self.assertEqual(self.publish(message(KEY, event="ObjectRemoved:Delete")), [])
+            return before(**args)
+
+        with patch.object(self.s3, "put_object", side_effect=delete_before_publication):
+            failed = self.publish(message(KEY))
+        self.assertEqual(failed, [{"itemIdentifier": "notification"}])
+        self.assertEqual(self.s3.rows(), [])
+        self.assertEqual(self.publish(message(KEY)), [])
+        self.assertEqual(self.s3.rows(), [])
 
     def test_prefix_reconciliation_backfills_and_removes_missed_expirations(self):
         self.s3.save(KEY, "3.0.1")

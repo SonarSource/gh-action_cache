@@ -363,6 +363,11 @@ jobs:
 The AWS S3 bucket lifecycle rules apply to delete the old files. The content from default branches expires in 60 days and for feature
 branches in 30 days.
 
+## Find npm packages in S3 caches
+
+Use the [S3 cache inventory guide](docs/s3-cache-inventory.md) to scan live cache objects and query Athena by exact npm package name and
+version. Results include the bucket, full object key, and the version ID when S3 provides one.
+
 ## Cache Cleanup
 
 List or delete S3 cache entries for your repository without waiting for the 30-day lifecycle expiry.

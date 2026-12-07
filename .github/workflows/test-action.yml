@@ -353,17 +353,22 @@ jobs:
         id: cache-npm
         uses: ./
         with:
-          path: ~/.npm
-          key: multi-npm-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: multi-npm-${{ runner.os }}-
+          path: ${{ runner.temp }}/.npm
+          key: multi-npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           environment: dev
           backend: s3
+          fallback-to-default-branch: 'false'
+          import-github-cache: 'false'
 
-      - name: Create something to cache
+      - name: Populate the pip and npm caches
         run: |
           python -m pip install --upgrade pip
           pip install pytest
-          npm init -y
+          npm_fixture="$RUNNER_TEMP/npm-package"
+          mkdir -p "$npm_fixture"
+          printf '%s\n' '{"name":"gh-action-cache-fixture","version":"1.0.0"}' > "$npm_fixture/package.json"
+          npm pack "$npm_fixture" --pack-destination "$RUNNER_TEMP" --cache "$RUNNER_TEMP/.npm" --offline --ignore-scripts
+          npm cache add "$RUNNER_TEMP/gh-action-cache-fixture-1.0.0.tgz" --cache "$RUNNER_TEMP/.npm" --offline --ignore-scripts
 
   # Reproduces: pre-existing AWS config from configure-aws-credentials
   # https://github.com/SonarSource/sonarsource-iam/actions/runs/21951781857/job/63404298650#step:5:9

@@ -95,5 +95,41 @@ The table describes objects observed during each scan. Refresh on the cadence yo
 and compare the live version, ETag, and last-modified time with the row to detect replacement or expiry.
 The inventory only lists current objects. Historical versions require a separate inventory.
 
+## Plan and apply a scoped purge
+
+Register [ci_cache_inventory](../scripts/athena/create_ci_cache_inventory.sql) over the shared manifest location. It reads the same
+S3 snapshots and accepts GitHub manifests with `github_cache_id`, `github_cache_key`, `github_cache_version` and `cache_ref`.
+Both backends use `packages` for exact coordinates and `scan_status = 'scanned'` for a complete scan of the supported npm layout.
+
+From the repository root, preview a purge for one repository and one or more exact npm package versions. List each reachable
+branch or cache family in the approved scope, including fallback and GitHub import sources. Run with the existing Python environment.
+
+```bash
+python -m scripts.cache_invalidation \
+  --profile cache-invalidation-worker \
+  --repository SonarSource/sonar-dummy \
+  --package npm:is-odd@3.0.1 \
+  --database "$ATHENA_DATABASE" \
+  --workgroup "$ATHENA_WORKGROUP" \
+  --result-location "s3://${CATALOG_BUCKET}/athena-results/" \
+  --s3-scope sonarsource-s3-cache-dev-bucket "$CACHE_ACCOUNT_ID" cache/SonarSource/sonar-dummy/ \
+  --github-scope refs/heads/master npm-
+```
+
+- Repeat `--s3-scope` and `--github-scope` for additional approved prefixes and refs. The S3 prefix must start with
+  `cache/OWNER/REPO/`. Pass an empty GitHub key prefix only to approve every cache on the selected ref.
+- Add `--apply` to delete the currently observed matching archives. S3 uses a conditional delete against the current object.
+  GitHub deletion uses the repository-scoped cache ID. Use a dedicated AWS worker role and authenticate `gh` with repository
+  Actions access. Preview needs read permissions. Apply requires S3 delete and GitHub Actions write permissions.
+- Add `--include-unknown` only for an approved broader purge of the explicit scopes. Archives with a complete, matching
+  live identity and evidence that they omit the blocked package are preserved. A live archive missing that coverage is unknown.
+- Rerun with `--phase reconcile` after the eligible writers have drained or been fenced. Each pass runs a fresh Athena query
+  and reads the live inventories. A changed identity or failed delete is reported for retry. The JSON report includes the query ID,
+  candidate identities, outcome counts, elapsed time, and estimated refill bytes. Apply exits with status 2 when the pass is
+  incomplete and status 1 if it cannot start.
+
+Both passes leave containment pending until eligible readers verify the affected restores and imports miss and unaffected
+controls still hit. Older S3 versions require their own cleanup if physical removal is required.
+
 [athena-execution-parameters]:
   https://docs.aws.amazon.com/athena/latest/ug/querying-with-prepared-statements-running-queries-with-execution-parameters-in-the-athena-console.html

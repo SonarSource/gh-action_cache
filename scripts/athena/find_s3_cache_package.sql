@@ -8,5 +8,5 @@ SELECT DISTINCT
     scan_status,
     observed_at
 FROM s3_cache_inventory
-WHERE contains(packages, ?)
+WHERE backend = 's3' AND contains(packages, ?)
 ORDER BY s3_bucket ASC, s3_object_key ASC;

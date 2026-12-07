@@ -88,7 +88,13 @@ def package_coordinate(blob):
         coordinate = None
         with open_cache_tar(reader) as package:
             for entry in package:
-                if PurePosixPath(entry.name).parts != ("package", "package.json"):
+                manifest_path = PurePosixPath(entry.name)
+                if (
+                    len(manifest_path.parts) != 2
+                    or manifest_path.is_absolute()
+                    or manifest_path.parts[0] == ".."
+                    or manifest_path.name != "package.json"
+                ):
                     continue
                 if coordinate or not entry.isfile() or entry.size > MAX_PACKAGE_JSON_BYTES:
                     raise ValueError("Ambiguous or unsupported package.json")

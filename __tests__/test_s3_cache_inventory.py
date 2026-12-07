@@ -24,9 +24,9 @@ def tar_bytes(entries):
     return output.getvalue()
 
 
-def package_tarball(name, version):
+def package_tarball(name, version, root="package"):
     manifest = json.dumps({"name": name, "version": version}).encode()
-    return gzip.compress(tar_bytes({"package/package.json": manifest, "package/index.js": b"module.exports = 1"}))
+    return gzip.compress(tar_bytes({f"{root}/package.json": manifest, f"{root}/index.js": b"module.exports = 1"}))
 
 
 def cache_tar(entries, lock_version="3.0.1"):
@@ -54,6 +54,14 @@ class ArchiveTests(unittest.TestCase):
         control = cache_tar([b'{"dist-tags": {"latest": "3.0.1"}}', package_tarball("is-odd", "3.0.0")])
         self.assertEqual(self.scan(gzip.compress(control)), ("scanned", ["npm:is-odd@3.0.0"]))
         self.assertEqual(self.scan(gzip.compress(cache_tar([]))), ("unsupported", []))
+
+    def test_reads_npm_tarballs_with_a_nonstandard_root_directory(self):
+        cache = cache_tar([package_tarball("@types/node", "24.0.0", root="node")])
+        self.assertEqual(self.scan(gzip.compress(cache)), ("scanned", ["npm:@types/node@24.0.0"]))
+
+    def test_ignores_nested_package_manifests(self):
+        cache = cache_tar([package_tarball("is-odd", "3.0.1", root="package/vendor")])
+        self.assertEqual(self.scan(gzip.compress(cache)), ("partial", []))
 
     def test_retains_positive_matches_when_another_blob_is_corrupt(self):
         cache = cache_tar([b"\x1f\x8b truncated", package_tarball("is-odd", "3.0.1")])

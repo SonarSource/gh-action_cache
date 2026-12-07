@@ -39,6 +39,25 @@ Create an Athena database or choose an existing one. Substitute the catalog buck
 [create_s3_cache_inventory.sql](../scripts/athena/create_s3_cache_inventory.sql) and execute the DDL once. Keep query output outside
 the inventory location.
 
+### Find and download an archive in the AWS Console
+
+1. Open the [Athena console](https://console.aws.amazon.com/athena/) in the account and Region that hold the inventory catalog.
+   In **Query editor**, choose your workgroup, the `AwsDataCatalog` data source, and the database containing `s3_cache_inventory`.
+   If the workgroup requires you to specify a result location, set one under **Settings** before running the query.
+2. Paste [find_s3_cache_package.sql](../scripts/athena/find_s3_cache_package.sql) into **Editor** and choose **Run**.
+   In **Enter parameters**, enter an exact package coordinate with single quotes, for example `'npm:is-odd@3.0.1'`. Choose **Run**
+   again. [AWS guide to Athena execution parameters][athena-execution-parameters]
+3. In **Results**, copy `s3_bucket` and the entire `s3_object_key` from a matching row. Keep `s3_version_id`, `s3_etag` and
+   `s3_last_modified` with the key so you can identify the same object later.
+4. Open the [S3 console](https://console.aws.amazon.com/s3/) and select that bucket under **General purpose buckets**.
+   On **Objects**, search by the full key and select the exact match. If the row includes a version ID, turn on **Show versions**
+   and select that version. Otherwise, compare the object's ETag and last-modified time with the Athena result. Refresh the inventory
+   if the object is missing or its identity has changed.
+5. Choose **Download** to save the cache archive that contains the package tarball.
+   [AWS guide to downloading S3 objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/download-objects.html)
+
+### Query from a script
+
 Submit [find_s3_cache_package.sql](../scripts/athena/find_s3_cache_package.sql) with an Athena execution parameter. The string
 parameter includes SQL single quotes. If the workgroup specifies its query result location, omit `--result-configuration`.
 
@@ -75,3 +94,6 @@ The table describes objects observed during each scan. Refresh on the cadence yo
 `aws s3api head-object --bucket … --key … --if-match …` check before acting on a result. Use the returned version ID when present,
 and compare the live version, ETag, and last-modified time with the row to detect replacement or expiry.
 The inventory only lists current objects. Historical versions require a separate inventory.
+
+[athena-execution-parameters]:
+  https://docs.aws.amazon.com/athena/latest/ug/querying-with-prepared-statements-running-queries-with-execution-parameters-in-the-athena-console.html

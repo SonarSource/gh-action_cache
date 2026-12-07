@@ -61,6 +61,14 @@ class ArchiveTests(unittest.TestCase):
         cache = cache_tar([b"\x1f\x8b truncated", package_tarball("is-odd", "3.0.1")])
         self.assertEqual(self.scan(gzip.compress(cache)), ("partial", ["npm:is-odd@3.0.1"]))
 
+    def test_marks_invalid_tar_header_after_a_valid_member_partial(self):
+        cache = bytearray(cache_tar([package_tarball("is-odd", "3.0.1")]))
+        with tarfile.open(fileobj=io.BytesIO(cache)) as archive:
+            last_entry = archive.getmembers()[-1]
+            end = last_entry.offset_data + (last_entry.size + 511) // 512 * 512
+        cache[end] = 1
+        self.assertEqual(self.scan(gzip.compress(cache)), ("partial", ["npm:is-odd@3.0.1"]))
+
     def test_marks_decompression_limit_partial(self):
         cache = cache_tar([package_tarball("is-odd", "3.0.1")])
         with patch.object(inventory, "MAX_PACKAGE_TAR_BYTES", 512):
@@ -77,11 +85,9 @@ class ArchiveTests(unittest.TestCase):
 
 class InventoryTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
         self.config = SimpleNamespace(
             bucket="fixture-cache", prefix="cache/Org/repo/", max_objects=10, workers=2,
-            max_object_mib=1, output=Path(temp.name) / "snapshot.json.gz",
+            max_object_mib=1,
         )
         self.key = "cache/Org/repo/version/refs/heads/feature/foo/cache + %2F key"
         self.archive = gzip.compress(cache_tar([package_tarball("is-odd", "3.0.1")]))
@@ -91,23 +97,23 @@ class InventoryTests(unittest.TestCase):
         }
 
     def test_paginates_and_preserves_exact_bucket_key_and_version(self):
-        def aws(config, method, *args):
+        def aws(config, method, request, archive=None):
             if method == "list-objects-v2":
-                if "--continuation-token" not in args:
+                if "ContinuationToken" not in request:
                     return {"IsTruncated": True, "NextContinuationToken": "token"}
-                self.assertEqual(args[-1], "token")
+                self.assertEqual(request["ContinuationToken"], "token")
                 return {"Contents": [self.entry], "IsTruncated": False}
             self.assertEqual(method, "get-object")
-            self.assertEqual(args[args.index("--key") + 1], self.key)
-            self.assertEqual(args[args.index("--if-match") + 1], self.entry["ETag"])
-            Path(args[-1]).write_bytes(self.archive)
+            self.assertEqual(request["Key"], self.key)
+            self.assertEqual(request["IfMatch"], self.entry["ETag"])
+            archive.write_bytes(self.archive)
             return {**self.entry, "ContentLength": len(self.archive), "VersionId": "123"}
 
+        output = io.BytesIO()
         with patch.object(inventory, "aws_call", side_effect=aws):
-            summary = inventory.write_inventory(self.config)
-        with gzip.open(self.config.output, "rt") as snapshot:
-            row = json.loads(snapshot.readline())
-            self.assertEqual(snapshot.readline(), "")
+            summary = inventory.write_inventory(self.config, output)
+        (line,) = gzip.decompress(output.getvalue()).splitlines()
+        row = json.loads(line)
         self.assertEqual(summary["scan_status"], {"scanned": 1})
         self.assertEqual(row["s3_bucket"], self.config.bucket)
         self.assertEqual(row["s3_object_key"], self.key)
@@ -121,21 +127,20 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(row["scan_status"], expected)
                 self.assertEqual(row["packages"], [])
 
-    def test_listing_cap_does_not_replace_previous_snapshot(self):
+    def test_listing_cap_does_not_emit_a_snapshot(self):
         self.config.max_objects = 1
-        self.config.output.write_bytes(b"previous")
+        output = io.BytesIO()
         page = {"Contents": [self.entry], "IsTruncated": True, "NextContinuationToken": "token"}
         with patch.object(inventory, "aws_call", return_value=page), self.assertRaisesRegex(ValueError, "limit exceeded"):
-            inventory.write_inventory(self.config)
-        self.assertEqual(self.config.output.read_bytes(), b"previous")
+            inventory.write_inventory(self.config, output)
+        self.assertEqual(output.getvalue(), b"")
 
-    def test_empty_scope_replaces_stale_matches(self):
-        self.config.output.write_bytes(b"previous")
+    def test_empty_scope_produces_valid_gzip_snapshot(self):
+        output = io.BytesIO()
         with patch.object(inventory, "aws_call", return_value={"IsTruncated": False}):
-            summary = inventory.write_inventory(self.config)
+            summary = inventory.write_inventory(self.config, output)
         self.assertEqual(summary["objects"], 0)
-        with gzip.open(self.config.output, "rt") as snapshot:
-            self.assertEqual(snapshot.read(), "")
+        self.assertEqual(gzip.decompress(output.getvalue()), b"")
 
 
 if __name__ == "__main__":

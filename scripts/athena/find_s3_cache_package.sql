@@ -9,4 +9,4 @@ SELECT DISTINCT
     observed_at
 FROM s3_cache_inventory
 WHERE contains(packages, ?)
-ORDER BY s3_bucket, s3_object_key;
+ORDER BY s3_bucket ASC, s3_object_key ASC;

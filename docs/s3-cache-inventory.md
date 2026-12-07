@@ -15,21 +15,19 @@ python3.14 scripts/s3_cache_inventory.py \
   --profile cache-inventory-reader \
   --bucket sonarsource-s3-cache-dev-bucket \
   --expected-bucket-owner "$CACHE_ACCOUNT_ID" \
-  --prefix cache/SonarSource/sonar-dummy/ \
-  --output sonar-dummy-dev.json.gz
-
-aws s3 cp sonar-dummy-dev.json.gz \
-  "s3://${CATALOG_BUCKET}/cache-inventory/sonar-dummy-dev.json.gz" \
-  --profile cache-inventory-publisher
+  --prefix cache/SonarSource/sonar-dummy/ > sonar-dummy-dev.json.gz &&
+  aws s3 cp sonar-dummy-dev.json.gz \
+    "s3://${CATALOG_BUCKET}/cache-inventory/sonar-dummy-dev.json.gz" \
+    --profile cache-inventory-publisher
 ```
 
 Repeat for each bucket and repository you want to query. Give each non-overlapping source prefix a stable, unique destination filename.
-Serialize refreshes for the same scope and upload the resulting file only after a successful scan. An empty scan replaces the previous
-file with an empty snapshot. A listing error or an exceeded object count leaves the previous local file in place and exits nonzero.
+Serialize refreshes for the same scope and upload the resulting file only after a successful scan. A successful scan of an empty scope
+produces an empty gzip snapshot. A listing error or an exceeded object count exits nonzero before emitting a payload.
 
 The defaults are 250 objects per prefix and 512 MiB per object. Limit download work by using a narrower prefix or tune
 `--max-objects`, `--max-object-mib`, and `--workers` for your runner. The scanner downloads archives to temporary files and reads the
-tar streams without extracting files to disk or executing package code. It discards its downloads and prints a JSON count by scan status.
+tar streams without extracting files to disk or executing package code. It discards its downloads and writes the JSON summary to stderr.
 
 ## Query the catalog
 

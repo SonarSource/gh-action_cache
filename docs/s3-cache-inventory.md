@@ -41,18 +41,28 @@ Build the deployment ZIP from the repository root with Python and pip.
 python scripts/build_s3_cache_publisher.py /tmp/s3-cache-publisher.zip
 ```
 
-Deploy the ZIP to Lambda with runtime `python3.14`, architecture `x86_64`, and handler `scripts.s3_cache_publisher.handler`.
-[Publisher dependencies](../scripts/requirements-cache-inventory.txt)
+Upload the ZIP to a deployment bucket in the cache bucket's Region. Use a key unique to the build, or supply the S3 version ID.
+Deploy the [Terraform publisher module](../infrastructure/s3-cache-publisher/main.tf) in the source bucket's account and Region
+with a role that can provision Lambda, SQS, IAM and CloudWatch Logs. Use one publisher per cache bucket and set the approved
+source prefix. Point each publisher to the same private catalog bucket to query across cache buckets.
 
-Configure a Standard SQS queue in the source bucket's Region and a dead-letter queue. Scope the queue policy for
-`s3.amazonaws.com` to the source bucket ARN and account. Add S3 notifications for `s3:ObjectCreated:*`, `s3:ObjectRemoved:*`
-and `s3:LifecycleExpiration:*` under the approved cache prefix. Enable `ReportBatchItemFailures` on the Lambda event source
-mapping. Start with one notification per invocation and use a queue visibility timeout of at least six times the function timeout.
-Verify that a new object produces a queue message before relying on the notification configuration.
+Add the module's `notification` output alongside existing notifications in the Terraform resource that manages the source
+bucket. It specifies the queue ARN, prefix, and create, remove and lifecycle event types. Verify that a new cache object reaches
+Athena before expanding the prefix.
 [S3 notification setup](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ways-to-add-notification-config-to-bucket.html)
-[Lambda queue configuration](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)
 
-Set the following environment variables on the publisher.
+For a catalog in another account, give the module's `publisher_role_arn` bucket-level `s3:ListBucket` access and
+`s3:GetObject` and `s3:PutObject` on its
+`cache-inventory/published-s3/SOURCE_ACCOUNT/SOURCE_BUCKET/SOURCE_PREFIX` prefix in the catalog bucket policy.
+When using customer-managed KMS keys, supply their ARNs and allow the publisher role to use them in the relevant key policies.
+Give Athena separate read access to the catalog.
+
+Each notification reconciles the current object, including multipart saves and copies created by GitHub-to-S3 imports.
+The publisher replaces the manifest shard using an S3 precondition and retries failed scans and competing shard writes.
+Keep manual snapshots of the same S3 scope outside the published location to avoid stale duplicate rows.
+
+For existing objects or missed notifications, run the publisher from the repository root. Set the same values used by the
+Terraform module and authenticate with an identity that can read the source and write its manifest shards.
 
 | Variable | Value |
 | --- | --- |
@@ -60,16 +70,6 @@ Set the following environment variables on the publisher.
 | `CACHE_SOURCE_PREFIX` | Approved prefix such as `cache/SonarSource/sonar-dummy/`. Defaults to `cache/` |
 | `CACHE_CATALOG_BUCKET`, `CACHE_CATALOG_OWNER` | Dedicated private catalog bucket and its AWS account ID |
 | `CACHE_MAX_OBJECT_MIB` | Maximum archive size to scan. Defaults to 512 MiB |
-
-Give the runtime identity read access to the source archives and read and conditional write access to
-`cache-inventory/published-s3/` in the catalog bucket. It needs `s3:ListBucket` on both buckets so S3 can report missing keys.
-Grant SQS consume permissions and any required KMS permissions. Give Athena separate read access to the catalog. Each notification
-reconciles the current object, including multipart saves and copies created by GitHub-to-S3 imports. Each write replaces one
-compressed shard using an S3 precondition. A failed scan or competing shard update is retried by the queue.
-
-The table's S3 location can point to the shared catalog root, `s3://CATALOG_BUCKET/cache-inventory/`, when publishing S3 and
-GitHub manifests together. Keep manual snapshots of the same S3 scope outside this location to avoid stale duplicate rows.
-For existing objects or missed notifications, run the same publisher from the repository root with the environment above.
 
 ```bash
 python -m scripts.s3_cache_publisher --profile cache-inventory-publisher \

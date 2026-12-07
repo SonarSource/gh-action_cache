@@ -11,7 +11,11 @@ prefix, `s3:GetObject` for the archives, and `kms:Decrypt` if the source uses AW
 catalog publisher identity for uploads and keep the catalog private because it contains repository names and package coordinates.
 
 ```bash
-python3.14 scripts/s3_cache_inventory.py \
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r scripts/requirements-cache-inventory.txt
+
+python scripts/s3_cache_inventory.py \
   --profile cache-inventory-reader \
   --bucket sonarsource-s3-cache-dev-bucket \
   --expected-bucket-owner "$CACHE_ACCOUNT_ID" \
@@ -26,8 +30,8 @@ Serialize refreshes for the same scope and upload the resulting file only after 
 produces an empty gzip snapshot. A listing error or an exceeded object count exits nonzero before emitting a payload.
 
 The defaults are 250 objects per prefix and 512 MiB per object. Limit download work by using a narrower prefix or tune
-`--max-objects`, `--max-object-mib`, and `--workers` for your runner. The scanner downloads archives to temporary files and reads the
-tar streams without extracting files to disk or executing package code. It discards its downloads and writes the JSON summary to stderr.
+`--max-objects`, `--max-object-mib`, and `--workers` for your runner. The scanner streams archives without extracting files to disk or
+executing package code. It writes the JSON summary to stderr.
 
 ## Query the catalog
 

@@ -4,18 +4,22 @@ import argparse
 import gzip
 import json
 import re
-import subprocess
 import sys
 import tarfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from compression import zstd
+from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from io import BufferedReader
+from pathlib import PurePosixPath
 from shutil import copyfileobj
-from tempfile import TemporaryDirectory, TemporaryFile
-from urllib.parse import unquote
+from tempfile import TemporaryFile
 from zlib import error as ZlibError
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 
 MIB = 1024**2
 MAX_CACHE_TAR_BYTES = 4096 * MIB
@@ -31,10 +35,6 @@ CONTENT_PATH = re.compile(r"(?:sha1|sha256|sha384|sha512)/[a-f0-9]{2}/[a-f0-9]{2
 
 
 class ScanLimit(Exception):
-    pass
-
-
-class AwsError(Exception):
     pass
 
 
@@ -157,65 +157,38 @@ def scan_cache_stream(stream):
     return status, sorted(packages)
 
 
-def scan_npm_tarballs(path):
-    with path.open("rb") as compressed:
-        signature = compressed.peek(4)[:4]
-        if signature.startswith(GZIP_MAGIC):
-            stream = gzip.GzipFile(fileobj=compressed)
-        elif signature == ZSTD_MAGIC:
-            stream = zstd.ZstdFile(compressed, options={zstd.DecompressionParameter.window_log_max: 30})
-        else:
-            return "unsupported", []
-        with stream:
-            return scan_cache_stream(stream)
-
-
-def aws_call(config, operation, request, archive=None):
-    command = ["aws", f"--region={config.region}", "--no-cli-pager", "--no-cli-auto-prompt", "--output=json"]
-    if config.profile:
-        command.append(f"--profile={config.profile}")
-    request = dict(request, Bucket=config.bucket, ExpectedBucketOwner=config.expected_bucket_owner)
-    command.extend(["s3api", operation, f"--cli-input-json={json.dumps(request)}"])
-    if archive is None:
-        command.append("--no-paginate")
+def scan_npm_tarballs(compressed):
+    signature = compressed.peek(4)[:4]
+    if signature.startswith(GZIP_MAGIC):
+        stream = gzip.GzipFile(fileobj=compressed)
+    elif signature == ZSTD_MAGIC:
+        stream = zstd.ZstdFile(compressed, options={zstd.DecompressionParameter.window_log_max: 30})
     else:
-        command.append(str(archive))
-    try:
-        result = subprocess.run(
-            command, capture_output=True, check=True, timeout=600,
-        )
-    except subprocess.CalledProcessError as error:
-        match = re.search(rb"An error occurred \(([\w]+)\)", error.stderr)
-        code = match.group(1).decode("ascii") if match else "CliError"
-        raise AwsError(code) from None
-    except subprocess.TimeoutExpired:
-        raise AwsError("Timeout") from None
-    return json.loads(result.stdout)
+        return "unsupported", []
+    with stream:
+        return scan_cache_stream(stream)
 
 
-def list_objects(config):
-    objects = []
-    request = {"Prefix": config.prefix, "EncodingType": "url"}
-    while True:
-        request["MaxKeys"] = min(1000, config.max_objects + 1 - len(objects))
-        page = aws_call(config, "list-objects-v2", request)
-        objects.extend(page.get("Contents", []))
-        if len(objects) > config.max_objects or (len(objects) == config.max_objects and page["IsTruncated"]):
-            raise ValueError("Object limit exceeded. Use a narrower prefix or raise --max-objects.")
-        if not page["IsTruncated"]:
-            return objects
-        request["ContinuationToken"] = page["NextContinuationToken"]
+def list_objects(s3, config):
+    object_limit = config.max_objects + 1
+    pages = s3.get_paginator("list_objects_v2").paginate(
+        Bucket=config.bucket, ExpectedBucketOwner=config.expected_bucket_owner, Prefix=config.prefix,
+        PaginationConfig={"PageSize": min(1000, object_limit), "MaxItems": object_limit},
+    )
+    objects = [item for page in pages for item in page.get("Contents", [])]
+    if len(objects) > config.max_objects:
+        raise ValueError("Object limit exceeded. Use a narrower prefix or raise --max-objects.")
+    return objects
 
 
-def inspect_object(config, item, observed_at):
-    key = unquote(item["Key"], errors="strict")
+def inspect_object(s3, config, item, observed_at):
     row = {
         "backend": "s3",
         "repository": "/".join(config.prefix.split("/")[1:3]),
         "s3_bucket": config.bucket,
-        "s3_object_key": key,
+        "s3_object_key": item["Key"],
         "s3_etag": item["ETag"],
-        "s3_last_modified": item["LastModified"],
+        "s3_last_modified": item["LastModified"].isoformat(),
         "size_bytes": item["Size"],
         "observed_at": observed_at,
         "packages": [],
@@ -223,36 +196,37 @@ def inspect_object(config, item, observed_at):
     if item["Size"] > config.max_object_mib * MIB:
         return dict(row, scan_status="too_large")
 
-    with TemporaryDirectory(prefix="s3-cache-archive-") as temp:
-        archive = Path(temp) / "cache.tar"
-        try:
-            response = aws_call(
-                config, "get-object", {"Key": key, "IfMatch": item["ETag"]}, archive,
-            )
-        except AwsError as error:
-            status = "changed" if str(error) in {"PreconditionFailed", "NoSuchKey", "404", "412"} else "unavailable"
-            return dict(row, scan_status=status, scan_error=str(error))
-        if (
-            response["ETag"] != item["ETag"]
-            or response["LastModified"] != item["LastModified"]
-            or response["ContentLength"] != item["Size"]
-        ):
-            return dict(row, scan_status="changed")
+    try:
+        response = s3.get_object(
+            Bucket=config.bucket, ExpectedBucketOwner=config.expected_bucket_owner, Key=item["Key"], IfMatch=item["ETag"],
+        )
+        with closing(response["Body"]) as body:
+            if (
+                response["ETag"] != item["ETag"]
+                or response["LastModified"] != item["LastModified"]
+                or response["ContentLength"] != item["Size"]
+            ):
+                return dict(row, scan_status="changed")
+            status, packages = scan_npm_tarballs(BufferedReader(body))
+    except ClientError as error:
+        code = error.response["Error"]["Code"]
+        status = "changed" if code in {"PreconditionFailed", "NoSuchKey", "404", "412"} else "unavailable"
+        return dict(row, scan_status=status, scan_error=code)
+    except BotoCoreError as error:
+        return dict(row, scan_status="unavailable", scan_error=type(error).__name__)
+    return dict(row, scan_status=status, packages=packages, s3_version_id=response.get("VersionId"))
 
-        status, packages = scan_npm_tarballs(archive)
-        return dict(row, scan_status=status, packages=packages, s3_version_id=response.get("VersionId"))
 
-
-def write_inventory(config, output):
+def write_inventory(s3, config, output):
     observed_at = datetime.now(UTC).isoformat()
-    items = list_objects(config)
+    items = list_objects(s3, config)
     statuses = Counter()
     with TemporaryFile() as staging:
         with (
             gzip.GzipFile(fileobj=staging, mode="wb") as snapshot,
             ThreadPoolExecutor(max_workers=config.workers) as executor,
         ):
-            rows = executor.map(lambda item: inspect_object(config, item, observed_at), items)
+            rows = executor.map(lambda item: inspect_object(s3, config, item, observed_at), items)
             for row in rows:
                 snapshot.write((json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8"))
                 statuses[row["scan_status"]] += 1
@@ -286,8 +260,11 @@ def main():
     if sys.stdout.isatty():
         parser.error("Redirect stdout to a .json.gz file")
     try:
-        print(json.dumps(write_inventory(config, sys.stdout.buffer), sort_keys=True), file=sys.stderr)
-    except (AwsError, OSError, ValueError) as error:
+        session = boto3.Session(profile_name=config.profile, region_name=config.region)
+        with closing(session.client("s3", config=Config(connect_timeout=10, read_timeout=60))) as s3:
+            summary = write_inventory(s3, config, sys.stdout.buffer)
+        print(json.dumps(summary, sort_keys=True), file=sys.stderr)
+    except (BotoCoreError, ClientError, OSError, ValueError) as error:
         parser.exit(1, f"Failed to create inventory: {error}\n")
 
 

@@ -24,6 +24,17 @@ jobs:
       run: python -m pip install -r scripts/requirements-cache-inventory.txt
     - name: Test S3 cache inventory
       run: python -B -m unittest discover -s __tests__ -p 'test_*cache*.py' -v
+    - name: Verify the S3 publisher Lambda package
+      working-directory: ${{ runner.temp }}
+      run: |
+        python "$GITHUB_WORKSPACE/scripts/build_s3_cache_publisher.py" s3-cache-publisher.zip
+        unzip -q s3-cache-publisher.zip -d s3-cache-publisher
+        cd s3-cache-publisher
+        env -u PYTHONPATH python -SB - <<'PY'
+        from scripts.s3_cache_publisher import handler
+
+        assert callable(handler)
+        PY
 
   test-native-cache-purge:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

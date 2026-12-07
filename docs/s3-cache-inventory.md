@@ -35,8 +35,13 @@ executing package code. It writes the JSON summary to stderr.
 
 ## Publish confirmed S3 saves automatically
 
-Run `scripts.s3_cache_publisher.handler` on Lambda Python 3.14. Package `scripts/s3_cache_publisher.py` and
-`scripts/s3_cache_inventory.py` under `scripts/` at the root of the Lambda bundle. Include the pinned dependencies.
+Build the deployment ZIP from the repository root with Python and pip.
+
+```bash
+python scripts/build_s3_cache_publisher.py /tmp/s3-cache-publisher.zip
+```
+
+Deploy the ZIP to Lambda with runtime `python3.14`, architecture `x86_64`, and handler `scripts.s3_cache_publisher.handler`.
 [Publisher dependencies](../scripts/requirements-cache-inventory.txt)
 
 Configure a Standard SQS queue in the source bucket's Region and a dead-letter queue. Scope the queue policy for

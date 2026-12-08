@@ -140,7 +140,7 @@ runs:
 
     - name: Cache with GitHub Actions (public repos)
       if: steps.cache-backend.outputs.cache-backend == 'github'
-      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       id: github-cache
       with:
         path: ${{ inputs.path }}
@@ -173,7 +173,7 @@ runs:
 
     - name: Probe S3 cache (lookup-only)
       if: steps.cache-backend.outputs.cache-backend == 's3'
-      uses: step-security/runs-on-cache/restore@e61ed9b0206c630e9a6bb5f12ca4cd78ae7bbe93 # v5.0.8
+      uses: step-security/runs-on-cache/restore@1f9040bd4e985784ab08aa5ef57b92617f764703 # v5.0.9
       id: s3-probe
       env:
         RUNS_ON_S3_BUCKET_CACHE: sonarsource-s3-cache-${{ inputs.environment }}-bucket
@@ -234,7 +234,7 @@ runs:
 
     - name: Restore from S3 (no save)
       if: steps.cache-backend.outputs.cache-backend == 's3' && steps.s3-decide.outputs.mode == 'restore-only'
-      uses: step-security/runs-on-cache/restore@e61ed9b0206c630e9a6bb5f12ca4cd78ae7bbe93 # v5.0.8
+      uses: step-security/runs-on-cache/restore@1f9040bd4e985784ab08aa5ef57b92617f764703 # v5.0.9
       id: s3-restore
       env:
         RUNS_ON_S3_BUCKET_CACHE: sonarsource-s3-cache-${{ inputs.environment }}-bucket
@@ -254,7 +254,7 @@ runs:
 
     - name: Cache on S3
       if: steps.cache-backend.outputs.cache-backend == 's3' && steps.s3-decide.outputs.mode == 'combined'
-      uses: step-security/runs-on-cache@e61ed9b0206c630e9a6bb5f12ca4cd78ae7bbe93 # v5.0.8
+      uses: step-security/runs-on-cache@1f9040bd4e985784ab08aa5ef57b92617f764703 # v5.0.9
       id: s3-cache
       env:
         RUNS_ON_S3_BUCKET_CACHE: sonarsource-s3-cache-${{ inputs.environment }}-bucket
@@ -293,7 +293,7 @@ runs:
             steps.s3-restore.outputs.cache-matched-key == ''
           )
         )
-      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       id: github-import
       with:
         path: ${{ inputs.path }}
@@ -430,7 +430,7 @@ runs:
     # and cache-metrics-post.
     - name: Symlink keeper (preserve .actions/cache-metrics across nested checkouts)
       if: steps.cache-metrics-prep.outputs.prepared == 'true'
-      uses: SonarSource/gh-action_cache/symlink-keeper@symlink-keeper-1.0.0
+      uses: SonarSource/gh-action_cache/symlink-keeper@a7d13cdd1c9f097a5f8382ccec463be2831e3dbc # symlink-keeper-1.0.0
       with:
         cache-metrics-action-path: ${{ format('{0}/cache-metrics', github.action_path) }}
 

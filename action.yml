@@ -202,6 +202,8 @@ runs:
         PROBE_MATCHED_KEY: ${{ steps.s3-probe.outputs.cache-matched-key }}
         FALLBACK_EXACT_KEY: ${{ steps.prepare-keys.outputs.fallback-exact-key }}
         CACHE_REF: ${{ github.ref }}
+        CACHE_EVENT: ${{ github.event_name }}
+        CACHE_HEAD_REF: ${{ github.head_ref }}
       run: |
         echo "::group::Decide S3 cache mode"
         if [[ "$LOOKUP_ONLY" == "true" ]]; then
@@ -217,6 +219,12 @@ runs:
           # Distinct from other restore-only paths so a miss can still import from the GitHub
           # cache and enforce fail-on-cache-miss. Those steps must not run for a fallback-exact
           # restore-only, which already has the bytes.
+          echo "readonly-ref=true" >> "$GITHUB_OUTPUT"
+        elif [[ -z "$CACHE_HEAD_REF" && "$CACHE_REF" =~ ^refs/heads/(main|master|branch-.+)$ \
+          && "$CACHE_EVENT" != "push" && "$CACHE_EVENT" != "schedule" && "$CACHE_EVENT" != "workflow_dispatch" ]]; then
+          # The Cognito role only lets push, schedule and workflow_dispatch events write protected branches.
+          MODE="restore-only"
+          REASON="event '$CACHE_EVENT' cannot save to protected ref '$CACHE_REF' — restore without a save post-step"
           echo "readonly-ref=true" >> "$GITHUB_OUTPUT"
         elif [[ "$PROBE_HIT" == "true" ]]; then
           MODE="restore-only"

@@ -94,7 +94,9 @@ the matching job:
   `restore-only` (unless `lookup-only` is set) and sets `readonly-ref=true`, so the combined cache
   action, which owns the save post-step, never runs. The lookup probe still runs and may log
   `s3:ListBucket` denied; that probe exits. Restore can still match the default-branch fallback
-  key. On a total S3 miss (`readonly-ref` and an empty restore matched-key), the GitHub import
+  key. The same applies to protected refs (`main`, `master`, `branch-*`) reached by an event other than
+  `push`, `schedule` or `workflow_dispatch` (for example `workflow_run`), which the role cannot write.
+  On a total S3 miss (`readonly-ref` and an empty restore matched-key), the GitHub import
   fallback and `fail-on-cache-miss` enforcement still run. Other `restore-only` paths (exact hit,
   fallback-exact) do not, because they already restored the bytes.
 

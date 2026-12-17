@@ -1,0 +1,52 @@
+name: Test workflow_run on a protected ref
+
+# The Cognito role only lets push, schedule and workflow_dispatch events save to protected branches. A workflow_run
+# event always runs on the default branch, so it must restore without saving. This workflow runs only after a merge:
+# GitHub starts workflow_run workflows from the default branch.
+on:
+  workflow_run:
+    workflows: [ Test ]
+    branches: [ master ]
+    types: [ completed ]
+
+jobs:
+  test-s3-cache-workflow-run-restore-only:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: sonar-xs
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CI_METRICS_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
+        with:
+          version: 2025.7.12
+
+      - name: Cache pip from a workflow_run job on master
+        uses: ./
+        with:
+          path: ~/.cache/pip
+          key: workflow-run-restore-only-${{ runner.os }}
+          fail-on-cache-miss: false
+          environment: dev
+          backend: s3
+
+      - name: Verify the save is skipped
+        run: |
+          shopt -s nullglob
+          files=(/tmp/ci-metrics/cache-*.json)
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::no cache-*.json under /tmp/ci-metrics/"
+            ls -la /tmp/ci-metrics/ || true
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "--- $f ---"
+            cat "$f"
+            jq -e '.mode == "restore-only" and .saved == false' "$f" >/dev/null || {
+              echo "::error::expected mode=restore-only and saved=false, got $(jq -c '[.mode, .saved]' "$f")"
+              exit 1
+            }
+          done

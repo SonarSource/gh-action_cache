@@ -16,8 +16,6 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    env:
-      CI_METRICS_ENABLED: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -33,20 +31,46 @@ jobs:
           environment: dev
           backend: s3
 
-      - name: Verify the save is skipped
+      - name: Populate cache path so a save would have content
         run: |
-          shopt -s nullglob
-          files=(/tmp/ci-metrics/cache-*.json)
-          if (( ${#files[@]} == 0 )); then
-            echo "::error::no cache-*.json under /tmp/ci-metrics/"
-            ls -la /tmp/ci-metrics/ || true
+          mkdir -p ~/.cache/pip
+          date > ~/.cache/pip/workflow-run-restore-only
+
+  # A denied save does not fail the job: it surfaces as a "Failed to save" warning annotation, only readable once the
+  # job has completed.
+  verify-no-save-attempt:
+    needs: test-s3-cache-workflow-run-restore-only
+    runs-on: sonar-xs
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps:
+      - name: Verify the job raised no cache save error
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          job_id=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+            -q '[.jobs[] | select(.name == "test-s3-cache-workflow-run-restore-only")] | last | .id // empty')
+          [[ -n "$job_id" ]] || { echo "::error::job test-s3-cache-workflow-run-restore-only not found"; exit 1; }
+
+          # Annotations are indexed shortly after the job completes: read until the listed count matches the check run's.
+          for _ in $(seq 1 6); do
+            expected=$(gh api "repos/$REPO/check-runs/$job_id" -q '.output.annotations_count')
+            annotations=$(gh api --paginate --slurp "repos/$REPO/check-runs/$job_id/annotations" | jq -c 'add // []')
+            [[ "$(echo "$annotations" | jq 'length')" == "$expected" ]] && break
+            sleep 5
+          done
+          [[ "$(echo "$annotations" | jq 'length')" == "$expected" ]] || {
+            echo "::error::annotations of job $job_id not fully indexed"
+            exit 1
+          }
+          echo "$annotations" | jq -r '.[] | "\(.annotation_level): \(.message)"'
+
+          denied=$(echo "$annotations" | jq -r '[.[] | select(.message | test("Failed to save|not authorized"))] | length')
+          if [[ "$denied" != "0" ]]; then
+            echo "::error::$denied cache save error annotation(s): a workflow_run job on a protected ref must restore without saving"
             exit 1
           fi
-          for f in "${files[@]}"; do
-            echo "--- $f ---"
-            cat "$f"
-            jq -e '.mode == "restore-only" and .saved == false' "$f" >/dev/null || {
-              echo "::error::expected mode=restore-only and saved=false, got $(jq -c '[.mode, .saved]' "$f")"
-              exit 1
-            }
-          done

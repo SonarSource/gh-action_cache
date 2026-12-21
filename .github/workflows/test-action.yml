@@ -11,10 +11,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-    - uses: SonarSource/ci-github-actions/config-pip@v1
+    - uses: SonarSource/ci-github-actions/config-pip@v2
       with:
         disable-caching: true
     - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -47,10 +47,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -131,10 +131,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -178,10 +178,10 @@ jobs:
     runs-on: github-windows-latest-s
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - name: Point Windows pip at Repox config
@@ -212,10 +212,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -257,10 +257,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -329,10 +329,10 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -368,12 +368,12 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     env:
       CI_METRICS_ENABLED: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -408,13 +408,13 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     env:
       # Opt-in to the metrics emission
       CI_METRICS_ENABLED: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -518,11 +518,11 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     # No CI_METRICS_ENABLED env set here — the runner pre-job hook writes the decision file.
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
@@ -581,12 +581,12 @@ jobs:
     runs-on: sonar-xs
     permissions:
       id-token: write
-      contents: read
+      contents: write
     env:
       CI_METRICS_ENABLED: 'false'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: SonarSource/ci-github-actions/config-pip@v1
+      - uses: SonarSource/ci-github-actions/config-pip@v2
         with:
           disable-caching: true
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1

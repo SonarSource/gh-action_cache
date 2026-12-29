@@ -99,6 +99,11 @@ the matching job:
   On a total S3 miss (`readonly-ref` and an empty restore matched-key), the GitHub import
   fallback and `fail-on-cache-miss` enforcement still run. Other `restore-only` paths (exact hit,
   fallback-exact) do not, because they already restored the bytes.
+- **Incomplete S3 restore** (`s3-restore-retry` + `Verify S3 restore completed`): the restore action
+  can exit mid-download with outcome `success` and no outputs. When the probe matched a key but
+  `s3-restore` has an empty matched-key, the restore is retried once; if it still fails, the step errors
+  with `fail-on-cache-miss: true`, otherwise it warns and reports a miss. The aggregate step only uses
+  probe outputs in `lookup` mode, so an incomplete restore never surfaces as `cache-hit: true`.
 
 ## Pinned environment
 

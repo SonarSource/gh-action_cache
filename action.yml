@@ -260,6 +260,52 @@ runs:
         enableCrossOsArchive: ${{ inputs.enableCrossOsArchive }}
         fail-on-cache-miss: ${{ steps.cache-backend.outputs.import-github == 'true' && 'false' || inputs.fail-on-cache-miss }}
 
+    # The restore action can exit mid-download with outcome `success` and no outputs (seen on multi-GB archives: the Node process ends
+    # while the S3 stream is still pending, before tar runs). The probe proved the key exists, so an empty restore matched-key means the
+    # bytes never landed. Retry once instead of silently continuing with an empty workspace.
+    - name: Retry S3 restore after incomplete download
+      if: >-
+        steps.cache-backend.outputs.cache-backend == 's3' &&
+        steps.s3-decide.outputs.mode == 'restore-only' &&
+        steps.s3-probe.outputs.cache-matched-key != '' &&
+        steps.s3-restore.outputs.cache-matched-key == ''
+      uses: step-security/runs-on-cache/restore@e61ed9b0206c630e9a6bb5f12ca4cd78ae7bbe93 # v5.0.8
+      id: s3-restore-retry
+      env:
+        RUNS_ON_S3_BUCKET_CACHE: sonarsource-s3-cache-${{ inputs.environment }}-bucket
+        AWS_DEFAULT_REGION: eu-central-1
+        AWS_REGION: eu-central-1
+        AWS_ACCESS_KEY_ID: ${{ steps.aws-auth.outputs.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws-auth.outputs.AWS_SECRET_ACCESS_KEY }}
+        AWS_SESSION_TOKEN: ${{ steps.aws-auth.outputs.AWS_SESSION_TOKEN }}
+        AWS_PROFILE: ''
+        AWS_DEFAULT_PROFILE: ''
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.prepare-keys.outputs.branch-key }}
+        restore-keys: ${{ steps.prepare-keys.outputs.branch-restore-keys }}
+        enableCrossOsArchive: ${{ inputs.enableCrossOsArchive }}
+        fail-on-cache-miss: false
+
+    - name: Verify S3 restore completed
+      if: >-
+        steps.cache-backend.outputs.cache-backend == 's3' &&
+        steps.s3-decide.outputs.mode == 'restore-only' &&
+        steps.s3-probe.outputs.cache-matched-key != '' &&
+        steps.s3-restore.outputs.cache-matched-key == '' &&
+        steps.s3-restore-retry.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        PROBE_MATCHED_KEY: ${{ steps.s3-probe.outputs.cache-matched-key }}
+        FAIL_ON_CACHE_MISS: ${{ inputs.fail-on-cache-miss }}
+      run: |
+        MESSAGE="S3 cache entry '${PROBE_MATCHED_KEY}' exists but could not be restored after a retry (incomplete download)"
+        if [[ "$FAIL_ON_CACHE_MISS" == "true" ]]; then
+          echo "::error::${MESSAGE}"
+          exit 1
+        fi
+        echo "::warning::${MESSAGE}; continuing as a cache miss"
+
     - name: Cache on S3
       if: steps.cache-backend.outputs.cache-backend == 's3' && steps.s3-decide.outputs.mode == 'combined'
       uses: step-security/runs-on-cache@e61ed9b0206c630e9a6bb5f12ca4cd78ae7bbe93 # v5.0.8
@@ -343,13 +389,15 @@ runs:
       env:
         HIT_GITHUB: ${{ steps.github-cache.outputs.cache-hit }}
         HIT_S3: ${{ steps.s3-cache.outputs.cache-hit }}
-        HIT_S3_RESTORE: ${{ steps.s3-restore.outputs.cache-hit }}
-        HIT_S3_PROBE: ${{ steps.s3-probe.outputs.cache-hit }}
+        HIT_S3_RESTORE: ${{ steps.s3-restore.outputs.cache-hit || steps.s3-restore-retry.outputs.cache-hit }}
+        # The probe only proves a key exists; it restores nothing. Report it only in lookup mode, otherwise an incomplete restore would
+        # surface as a cache hit.
+        HIT_S3_PROBE: ${{ steps.s3-decide.outputs.mode == 'lookup' && steps.s3-probe.outputs.cache-hit || '' }}
         HIT_IMPORT: ${{ steps.github-import.outputs.cache-hit }}
         MATCHED_GITHUB: ${{ steps.github-cache.outputs.cache-matched-key }}
         MATCHED_S3: ${{ steps.s3-cache.outputs.cache-matched-key }}
-        MATCHED_S3_RESTORE: ${{ steps.s3-restore.outputs.cache-matched-key }}
-        MATCHED_S3_PROBE: ${{ steps.s3-probe.outputs.cache-matched-key }}
+        MATCHED_S3_RESTORE: ${{ steps.s3-restore.outputs.cache-matched-key || steps.s3-restore-retry.outputs.cache-matched-key }}
+        MATCHED_S3_PROBE: ${{ steps.s3-decide.outputs.mode == 'lookup' && steps.s3-probe.outputs.cache-matched-key || '' }}
         MATCHED_IMPORT: ${{ steps.github-import.outputs.cache-matched-key }}
       run: |
         CACHE_HIT="${HIT_GITHUB:-${HIT_S3:-${HIT_S3_RESTORE:-${HIT_S3_PROBE:-${HIT_IMPORT:-}}}}}"

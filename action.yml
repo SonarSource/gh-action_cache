@@ -287,6 +287,8 @@ runs:
         enableCrossOsArchive: ${{ inputs.enableCrossOsArchive }}
         fail-on-cache-miss: false
 
+    # Sets `incomplete=true` so the GitHub import fallback and the deferred fail-on-cache-miss enforcement below also cover this case
+    # (they are otherwise gated on a probe miss, which an exact probe hit would skip).
     - name: Verify S3 restore completed
       if: >-
         steps.cache-backend.outputs.cache-backend == 's3' &&
@@ -294,11 +296,14 @@ runs:
         steps.s3-probe.outputs.cache-matched-key != '' &&
         steps.s3-restore.outputs.cache-matched-key == '' &&
         steps.s3-restore-retry.outputs.cache-matched-key == ''
+      id: s3-restore-verify
       shell: bash
       env:
         PROBE_MATCHED_KEY: ${{ steps.s3-probe.outputs.cache-matched-key }}
-        FAIL_ON_CACHE_MISS: ${{ inputs.fail-on-cache-miss }}
+        # With import mode active, defer the failure to the enforcement step, after the GitHub cache restore has been attempted.
+        FAIL_ON_CACHE_MISS: ${{ steps.cache-backend.outputs.import-github == 'true' && 'false' || inputs.fail-on-cache-miss }}
       run: |
+        echo "incomplete=true" >> "$GITHUB_OUTPUT"
         MESSAGE="S3 cache entry '${PROBE_MATCHED_KEY}' exists but could not be restored after a retry (incomplete download)"
         if [[ "$FAIL_ON_CACHE_MISS" == "true" ]]; then
           echo "::error::${MESSAGE}"
@@ -335,16 +340,22 @@ runs:
     - name: Import GitHub cache to S3 (migration fallback)
       if: >-
         steps.cache-backend.outputs.cache-backend == 's3' &&
-        steps.s3-probe.outputs.cache-hit != 'true' &&
         steps.cache-backend.outputs.import-github == 'true' &&
         (
+          steps.s3-restore-verify.outputs.incomplete == 'true' ||
           (
-            (steps.s3-decide.outputs.mode == 'combined' || steps.s3-decide.outputs.mode == 'lookup') &&
-            steps.s3-cache.outputs.cache-hit != 'true'
-          ) ||
-          (
-            steps.s3-decide.outputs.readonly-ref == 'true' &&
-            steps.s3-restore.outputs.cache-matched-key == ''
+            steps.s3-probe.outputs.cache-hit != 'true' &&
+            (
+              (
+                (steps.s3-decide.outputs.mode == 'combined' || steps.s3-decide.outputs.mode == 'lookup') &&
+                steps.s3-cache.outputs.cache-hit != 'true'
+              ) ||
+              (
+                steps.s3-decide.outputs.readonly-ref == 'true' &&
+                steps.s3-restore.outputs.cache-matched-key == '' &&
+                steps.s3-restore-retry.outputs.cache-matched-key == ''
+              )
+            )
           )
         )
       uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -361,16 +372,22 @@ runs:
         steps.cache-backend.outputs.cache-backend == 's3' &&
         steps.cache-backend.outputs.import-github == 'true' &&
         inputs.fail-on-cache-miss == 'true' &&
-        steps.s3-probe.outputs.cache-hit != 'true' &&
         steps.github-import.outputs.cache-matched-key == '' &&
         (
+          steps.s3-restore-verify.outputs.incomplete == 'true' ||
           (
-            (steps.s3-decide.outputs.mode == 'combined' || steps.s3-decide.outputs.mode == 'lookup') &&
-            steps.s3-cache.outputs.cache-hit != 'true'
-          ) ||
-          (
-            steps.s3-decide.outputs.readonly-ref == 'true' &&
-            steps.s3-restore.outputs.cache-matched-key == ''
+            steps.s3-probe.outputs.cache-hit != 'true' &&
+            (
+              (
+                (steps.s3-decide.outputs.mode == 'combined' || steps.s3-decide.outputs.mode == 'lookup') &&
+                steps.s3-cache.outputs.cache-hit != 'true'
+              ) ||
+              (
+                steps.s3-decide.outputs.readonly-ref == 'true' &&
+                steps.s3-restore.outputs.cache-matched-key == '' &&
+                steps.s3-restore-retry.outputs.cache-matched-key == ''
+              )
+            )
           )
         )
       shell: bash

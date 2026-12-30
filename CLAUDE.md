@@ -101,8 +101,10 @@ the matching job:
   fallback-exact) do not, because they already restored the bytes.
 - **Incomplete S3 restore** (`s3-restore-retry` + `Verify S3 restore completed`): the restore action
   can exit mid-download with outcome `success` and no outputs. When the probe matched a key but
-  `s3-restore` has an empty matched-key, the restore is retried once; if it still fails, the step errors
-  with `fail-on-cache-miss: true`, otherwise it warns and reports a miss. The aggregate step only uses
+  `s3-restore` has an empty matched-key, the restore is retried once. If it still fails, the verify step
+  sets `incomplete=true`, which also triggers the GitHub import fallback and its deferred
+  `fail-on-cache-miss` enforcement; without import mode it errors with `fail-on-cache-miss: true` and
+  otherwise warns and reports a miss. The aggregate step only uses
   probe outputs in `lookup` mode, so an incomplete restore never surfaces as `cache-hit: true`.
 
 ## Pinned environment

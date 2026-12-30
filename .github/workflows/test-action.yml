@@ -8,7 +8,9 @@ on:
 
 jobs:
   test-github-cache:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -44,7 +46,9 @@ jobs:
       run: python -m pytest --version
 
   test-s3-cache:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -82,7 +86,9 @@ jobs:
         run: python -m pytest --version
 
   test-s3-cache-with-fallback:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: read
@@ -128,7 +134,9 @@ jobs:
       run: go build -o hello main.go
 
   test-s3-cache-with-credential-interference:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -209,7 +217,9 @@ jobs:
 
   # Reproduces: ~/.aws/config corruption from multiple credential_process entries
   test-s3-cache-multiple-invocations:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -254,7 +264,9 @@ jobs:
   # Reproduces: pre-existing AWS config from configure-aws-credentials
   # https://github.com/SonarSource/sonarsource-iam/actions/runs/21951781857/job/63404298650#step:5:9
   test-s3-cache-with-preset-aws-config:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -326,7 +338,9 @@ jobs:
   # Regression test: git clean -ffdx must not break credential-guard post step
   # Reproduces: https://github.com/SonarSource/sonar-dummy/actions/runs/21997126216
   test-s3-cache-survives-git-clean:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -365,7 +379,9 @@ jobs:
   # `./.actions/cache-metrics` after another action runs actions/checkout (clean + reset + force-checkout),
   # which is what wiped the symlink in https://github.com/SonarSource/sonar-dummy/actions/runs/26102811096/job/76758257880
   test-s3-cache-survives-git-clean-with-metrics:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -405,7 +421,9 @@ jobs:
 
   # Validates cache-size-bytes output + ${CI_METRICS_DIR}/cache-*.json (gated by CI_METRICS_ENABLED).
   test-cache-metrics-output:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -463,7 +481,9 @@ jobs:
   # S3 step runs in `restore-only` mode and never saves back under the branch key.
   # Uses a stable key (no github.run_id): once master has saved it at least once, PR runs restoring via fallback observe an exact match.
   test-s3-cache-skip-redundant-save:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: read
@@ -515,7 +535,9 @@ jobs:
   # file /tmp/ci-metrics/enabled. No workflow-level CI_METRICS_ENABLED — the gate resolves purely
   # from the presence-only file written by the hook.
   test-cache-metrics-runner-hook:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -578,7 +600,9 @@ jobs:
   # file, then verifies that job-level CI_METRICS_ENABLED=false wins (workflow-false > file-present
   # in the layered gate). The gate step removes the file so the post-job hook also skips metrics.
   test-cache-metrics-workflow-false:
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     permissions:
       id-token: write
       contents: write
@@ -650,7 +674,9 @@ jobs:
       - test-s3-cache-skip-redundant-save
       - test-cache-metrics-runner-hook
       - test-cache-metrics-workflow-false
-    runs-on: sonar-xs
+    runs-on:
+      group: sonar-prod
+      labels: sonar-xs
     steps:
       - uses: step-security/mise-action@c7396e2a2a4ad1ea43abee3317d964292da354ae # v4.0.1
         with:
